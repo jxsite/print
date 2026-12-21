@@ -20,14 +20,14 @@
           </svg>
         </div>
         <div>
-          <h1>打印 — 试卷/作业照片批量打印</h1>
-          <span class="titlebar-sub" id="statusSummary">未添加照片 · 支持拖拽上传 JPG / PNG / WebP</span>
+          <h1>打印 — 试卷/作业照片与 PDF 批量打印</h1>
+          <span class="titlebar-sub" id="statusSummary">未添加文件 · 支持拖拽上传 JPG / PNG / WebP / PDF</span>
         </div>
       </div>
       <div class="titlebar-actions">
         <button type="button" class="btn btn-soft" id="btnAddFiles">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
-          添加照片
+          添加照片 / PDF
         </button>
         <button type="button" class="btn btn-soft" id="btnAddFolder">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
@@ -39,8 +39,8 @@
         <button type="button" class="btn btn-ghost text-danger" id="btnClearAll" title="清空已导入的所有照片">
           清空
         </button>
-        <input type="file" id="fileInput" accept="image/*" multiple hidden />
-        <input type="file" id="folderInput" accept="image/*" webkitdirectory multiple hidden />
+        <input type="file" id="fileInput" accept="image/*,.pdf,application/pdf" multiple hidden />
+        <input type="file" id="folderInput" accept="image/*,.pdf,application/pdf" webkitdirectory multiple hidden />
       </div>
     </header>
 
@@ -58,7 +58,7 @@
       </div>
       <div class="queue-list" id="queueList">
         <div class="queue-empty" id="queueEmpty">
-          拖拽学生试卷或作业照片到此处，或点击右上角 <strong>「添加照片」</strong> / <strong>「示例试卷」</strong>
+          拖拽学生试卷/作业照片或 <strong>PDF 文件</strong> 到此处，或点击右上角 <strong>「添加照片 / PDF」</strong> / <strong>「示例试卷」</strong>
         </div>
       </div>
     </section>
@@ -308,10 +308,10 @@
                 <path d="M6 32h52" stroke="#1677ff" stroke-width="2" stroke-dasharray="4 3"/>
               </svg>
             </div>
-            <h3>拖入学生试卷、作业照片开始批量打印</h3>
-            <p>勾选左侧「启用分割打印」后，将自动识别空白中缝，把双版照片拆分为独立页面并生成打印预览</p>
+            <h3>拖入学生试卷、作业照片或 PDF 开始批量打印</h3>
+            <p>支持多页 PDF 自动逐页解析；勾选左侧「启用分割打印」后，将自动识别空白中缝，把双版试卷拆分为独立页面并生成打印预览</p>
             <div class="empty-btns">
-              <button type="button" class="btn btn-primary" id="btnEmptyAdd">选择照片</button>
+              <button type="button" class="btn btn-primary" id="btnEmptyAdd">选择照片 / PDF</button>
               <button type="button" class="btn btn-soft" id="btnEmptyDemo">载入示例试卷体验分割</button>
             </div>
           </div>
@@ -501,6 +501,9 @@
     </div>
   </div>
 
+  <!-- 离线 PDF.js 解析引擎（先加载 worker 到主线程，兼容 file:// 双击离线运行） -->
+  <script src="vendor/pdf.worker.min.js"></script>
+  <script src="vendor/pdf.min.js"></script>
   <script src="pdf-export.js"></script>
   <script src="image-engine.js"></script>
   <script src="app.js"></script>

@@ -275,6 +275,79 @@
     });
   }
 
+  function fileToArrayBuffer(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error(`读取 ${file.name} 失败`));
+      reader.readAsArrayBuffer(file);
+    });
+  }
+
+  function isPdfFile(file) {
+    return file.type === "application/pdf" || /\.pdf$/i.test(file.name || "");
+  }
+
+  function isImageFile(file) {
+    return (file.type && file.type.startsWith("image/")) || /\.(jpe?g|png|webp|bmp|gif)$/i.test(file.name || "");
+  }
+
+  /**
+   * 使用离线 PDF.js 将 PDF 逐页渲染为高清图片条目（兼容 file:// 与 http://）
+   */
+  async function extractPdfPages(file, onProgress) {
+    if (!window.pdfjsLib) {
+      throw new Error("未加载 PDF 解析组件（vendor/pdf.min.js）");
+    }
+    const buf = await fileToArrayBuffer(file);
+    const loadingTask = window.pdfjsLib.getDocument({
+      data: new Uint8Array(buf),
+      // 当已将 pdf.worker.min.js 引入主线程时，自动使用主线程模式避免 file:// Worker 限制
+      useSystemFonts: true,
+    });
+    const pdf = await loadingTask.promise;
+    const total = pdf.numPages;
+    const results = [];
+
+    for (let pageNum = 1; pageNum <= total; pageNum++) {
+      if (onProgress) onProgress(pageNum, total);
+      const page = await pdf.getPage(pageNum);
+      const baseVp = page.getViewport({ scale: 1 });
+      // 目标长边约 2200px（A4 约 190 DPI），文字锐利清晰且内存可控
+      const maxBaseSide = Math.max(baseVp.width, baseVp.height, 1);
+      const scale = Math.min(3.0, Math.max(1.5, 2200 / maxBaseSide));
+      const vp = page.getViewport({ scale });
+
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(vp.width));
+      canvas.height = Math.max(1, Math.round(vp.height));
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+
+      const labelName = total > 1 ? `${file.name} - 第${pageNum}页` : file.name;
+      // 电子试卷用 PNG 边缘更锐利；超大扫描页转高质量 JPEG 节省内存
+      const url = canvas.toDataURL("image/png");
+      results.push({
+        name: labelName,
+        url,
+        sourceType: "pdf",
+        pdfName: file.name,
+        pdfPage: pageNum,
+        pdfTotal: total,
+      });
+
+      if (page.cleanup) page.cleanup();
+      if (pageNum % 2 === 0) await nextFrame();
+    }
+
+    if (pdf.cleanup) pdf.cleanup();
+    if (pdf.destroy) await pdf.destroy();
+    return results;
+  }
+
   function makeThumbUrl(img, rotation = 0) {
     const c = ImageEngine.getRotatedCanvas(img, rotation, 160);
     return c.toDataURL("image/jpeg", 0.72);
@@ -385,7 +458,7 @@
   }
 
   // ==================== 照片导入 ====================
-  async function importImageSources(items, autoLoadToastPrefix = "已导入") {
+  async function importImageSources(items, autoLoadToastPrefix = "已导入", exactToast = false) {
     if (!items.length) return;
     setBusy(true, `正在导入 ${items.length} 张照片并分析版面...`);
     await nextFrame();
@@ -404,6 +477,10 @@
           rotation: 0,
           selected: true,
           thumbUrl: makeThumbUrl(img, 0),
+          sourceType: item.sourceType || "image",
+          pdfName: item.pdfName || null,
+          pdfPage: item.pdfPage || null,
+          pdfTotal: item.pdfTotal || null,
           // 分割状态
           splitMode: null,
           splitLines: [0.5],
@@ -435,7 +512,7 @@
         state.selectedPhotoId = state.photos[0].id;
       }
       refreshAll();
-      showToast(`${autoLoadToastPrefix} ${added} 张照片`, "success");
+      showToast(exactToast ? autoLoadToastPrefix : `${autoLoadToastPrefix} ${added} 张照片`, "success");
     } else {
       showToast("未发现可用的图片文件", "warn");
     }
@@ -443,26 +520,58 @@
 
   async function handleFilesInput(fileList) {
     const files = Array.from(fileList || [])
-      .filter((f) => f.type.startsWith("image/") || /\.(jpe?g|png|webp|bmp|gif)$/i.test(f.name))
+      .filter((f) => isImageFile(f) || isPdfFile(f))
       .sort((a, b) => a.name.localeCompare(b.name, "zh-CN", { numeric: true }));
 
     if (!files.length) {
-      showToast("请选择 JPG、PNG、WebP 或 BMP 格式的图片", "warn");
+      showToast("请选择 JPG、PNG、WebP、BMP 图片或 PDF 文件", "warn");
       return;
     }
 
-    setBusy(true, `正在读取 ${files.length} 张照片...`);
+    const pdfCount = files.filter(isPdfFile).length;
+    setBusy(true, pdfCount > 0 ? `正在读取 ${files.length} 个文件（含 ${pdfCount} 个 PDF）...` : `正在读取 ${files.length} 张照片...`);
     await nextFrame();
+
     const items = [];
+    let failedPdfs = 0;
+
     for (const f of files) {
       try {
-        const url = await fileToDataUrl(f);
-        items.push({ name: f.name, url });
+        if (isPdfFile(f)) {
+          const pages = await extractPdfPages(f, (cur, tot) => {
+            dom.busyText.textContent = `正在解析 PDF：${f.name}（第 ${cur} / ${tot} 页）...`;
+          });
+          items.push(...pages);
+        } else {
+          const url = await fileToDataUrl(f);
+          items.push({ name: f.name, url, sourceType: "image" });
+        }
       } catch (e) {
-        console.error(e);
+        console.error("导入文件失败:", f.name, e);
+        if (isPdfFile(f)) {
+          failedPdfs++;
+          const isPwd = e && (e.name === "PasswordException" || /password/i.test(e.message || ""));
+          showToast(isPwd ? `${f.name} 已加密，暂不支持直接导入` : `解析 ${f.name} 失败：${e.message || "文件异常"}`, "error", 3800);
+        }
       }
     }
-    await importImageSources(items);
+
+    if (items.length > 0) {
+      const pdfPagesAdded = items.filter((i) => i.sourceType === "pdf").length;
+      const imgAdded = items.length - pdfPagesAdded;
+      let msg;
+      if (pdfPagesAdded > 0 && imgAdded > 0) {
+        msg = `已导入 ${imgAdded} 张照片、${pdfPagesAdded} 页 PDF（共 ${items.length} 页）`;
+      } else if (pdfPagesAdded > 0) {
+        msg = `已解析导入 PDF 共 ${pdfPagesAdded} 页`;
+      } else {
+        msg = `已导入 ${imgAdded} 张照片`;
+      }
+      await importImageSources(items, msg, true);
+    } else {
+      setBusy(false);
+      if (!failedPdfs) showToast("未发现可用的图片或 PDF 页面", "warn");
+    }
   }
 
   async function loadDemoPapers() {
@@ -926,6 +1035,12 @@
 
       const badges = document.createElement("div");
       badges.className = "queue-badges";
+      if (photo.sourceType === "pdf") {
+        const bPdf = document.createElement("span");
+        bPdf.className = "badge badge-pdf";
+        bPdf.textContent = "PDF";
+        badges.appendChild(bPdf);
+      }
       const bSplit = document.createElement("span");
       if (state.settings.enableSplit && eff.mode !== "none") {
         bSplit.className = "badge badge-split";
@@ -1122,7 +1237,7 @@
     const copies = Math.max(1, parseInt(state.settings.copies, 10) || 1);
 
     if (state.photos.length === 0) {
-      dom.statusSummary.textContent = "未添加照片 · 支持拖拽上传 JPG / PNG / WebP";
+      dom.statusSummary.textContent = "未添加文件 · 支持拖拽上传 JPG / PNG / WebP / PDF";
       dom.footerStat.textContent = "准备就绪";
       return;
     }
