@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>照片批量打印 · 分割打印助手</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部标题栏 -->
+    <header class="titlebar">
+      <div class="titlebar-left">
+        <div class="app-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M6 9V3h12v6" />
+            <rect x="3" y="9" width="18" height="9" rx="2" />
+            <path d="M6 14h12v7H6z" fill="#fff" />
+            <path d="M9 17h6" stroke-dasharray="2 2" stroke="#1677ff" />
+          </svg>
+        </div>
+        <div>
+          <h1>打印 — 试卷/作业照片批量打印</h1>
+          <span class="titlebar-sub" id="statusSummary">未添加照片 · 支持拖拽上传 JPG / PNG / WebP</span>
+        </div>
+      </div>
+      <div class="titlebar-actions">
+        <button type="button" class="btn btn-soft" id="btnAddFiles">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+          添加照片
+        </button>
+        <button type="button" class="btn btn-soft" id="btnAddFolder">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          导入文件夹
+        </button>
+        <button type="button" class="btn btn-ghost" id="btnLoadDemo" title="生成模拟的一年级数学测试卷与作业照片用于体验自动分割">
+          示例试卷
+        </button>
+        <button type="button" class="btn btn-ghost text-danger" id="btnClearAll" title="清空已导入的所有照片">
+          清空
+        </button>
+        <input type="file" id="fileInput" accept="image/*" multiple hidden />
+        <input type="file" id="folderInput" accept="image/*" webkitdirectory multiple hidden />
+      </div>
+    </header>
+
+    <!-- 已导入照片缩略图列表条 -->
+    <section class="queue-strip" id="queueStrip">
+      <div class="queue-strip-head">
+        <span class="queue-title">照片队列 <em id="queueCount">0</em></span>
+        <div class="queue-tools">
+          <label class="inline-check">
+            <input type="checkbox" id="chkSelectAll" checked />
+            全选
+          </label>
+          <button type="button" class="btn-link" id="btnReAutoSplit" title="对所有照片重新执行自动分割识别">重新自动识别分割线</button>
+        </div>
+      </div>
+      <div class="queue-list" id="queueList">
+        <div class="queue-empty" id="queueEmpty">
+          拖拽学生试卷或作业照片到此处，或点击右上角 <strong>「添加照片」</strong> / <strong>「示例试卷」</strong>
+        </div>
+      </div>
+    </section>
+
+    <!-- 主体：左侧设置 + 右侧预览（参照图1 WPS 打印对话框布局） -->
+    <main class="main-grid">
+      <!-- 左侧设置面板 -->
+      <aside class="settings-panel">
+        <!-- 核心高亮：分割打印（参照图2） -->
+        <section class="setting-group split-highlight-card">
+          <div class="group-title-row">
+            <h2 class="group-title">
+              <span class="dot-badge">核心</span>
+              分割打印
+            </h2>
+            <span class="split-stat-pill" id="splitStatPill">未启用</span>
+          </div>
+
+          <label class="split-master-toggle" for="chkEnableSplit">
+            <input type="checkbox" id="chkEnableSplit" />
+            <div class="split-master-text">
+              <strong>启用分割打印（勾选自动分割）</strong>
+              <small>自动检测试卷/作业中缝并一分为二，适合双面拍在一起的大卷</small>
+            </div>
+          </label>
+
+          <div class="split-options" id="splitOptionsBody">
+            <div class="form-row">
+              <label class="form-label">分割方向</label>
+              <div class="segmented segmented-sm" id="splitModeSeg">
+                <button type="button" data-value="auto" class="active">自动识别</button>
+                <button type="button" data-value="horizontal">横向分割</button>
+                <button type="button" data-value="vertical">纵向分割</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <label class="form-label">分割位置</label>
+              <select id="selSplitStrategy" class="ctrl">
+                <option value="smart">智能找空白中缝（推荐）</option>
+                <option value="center">居中均分（50%）</option>
+              </select>
+            </div>
+            <div class="form-row-inline">
+              <label class="inline-check">
+                <input type="checkbox" id="chkReverseSplitOrder" />
+                调换先后顺序（先下后上 / 先右后左）
+              </label>
+            </div>
+            <div class="form-row-inline">
+              <label class="inline-check">
+                <input type="checkbox" id="chkAutoOrientHalf" checked />
+                分割后自动旋转以铺满纸张
+              </label>
+            </div>
+            <button type="button" class="btn btn-primary btn-block btn-open-split" id="btnOpenSplitModal">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="4" y="3" width="16" height="18" rx="1.5"/>
+                <path d="M2 12h20" stroke-dasharray="3 2"/>
+                <circle cx="4" cy="12" r="2" fill="#fff"/>
+                <circle cx="20" cy="12" r="2" fill="#fff"/>
+              </svg>
+              打开分割编辑器（拖动精调分割线）
+            </button>
+          </div>
+        </section>
+
+        <!-- 基础设置 -->
+        <section class="setting-group">
+          <h2 class="group-title">基础设置</h2>
+          <div class="form-row">
+            <label class="form-label" for="selPrinterTip">打印机</label>
+            <div class="printer-box">
+              <select id="selPrinterTip" class="ctrl">
+                <option>系统默认打印机（点击打印时选择）</option>
+                <option>导出为多页 PDF 文件</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row two-col">
+            <div class="sub-col">
+              <label class="form-label" for="inpCopies">打印份数</label>
+              <input type="number" id="inpCopies" class="ctrl ctrl-num" min="1" max="99" value="1" />
+            </div>
+            <div class="sub-col color-row">
+              <span class="form-label">颜色</span>
+              <label class="inline-check">
+                <input type="checkbox" id="chkGrayscale" />
+                灰度打印
+              </label>
+            </div>
+          </div>
+          <div class="form-row">
+            <label class="inline-check">
+              <input type="checkbox" id="chkEnhance" checked />
+              <strong>试卷去灰底增白</strong>（省墨、字迹更清晰）
+            </label>
+          </div>
+          <div class="form-row" id="enhanceLevelRow">
+            <label class="form-label">增白强度</label>
+            <div class="range-wrap">
+              <input type="range" id="rngEnhance" min="10" max="90" value="48" />
+              <span id="enhanceVal">48%</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 页面范围 -->
+        <section class="setting-group">
+          <h2 class="group-title">页面范围</h2>
+          <div class="radio-grid">
+            <label class="inline-radio"><input type="radio" name="pageRangeMode" value="all" checked /> 所有页面</label>
+            <label class="inline-radio"><input type="radio" name="pageRangeMode" value="currentPhoto" /> 当前照片</label>
+            <label class="inline-radio"><input type="radio" name="pageRangeMode" value="custom" /> 页码选择</label>
+            <input type="text" id="inpPageRange" class="ctrl ctrl-sm" placeholder="如 1-2, 4" disabled />
+          </div>
+          <div class="form-row two-col mt-8">
+            <div class="sub-col">
+              <label class="form-label" for="selOddEven">奇偶页面</label>
+              <select id="selOddEven" class="ctrl">
+                <option value="all">范围内所有页面</option>
+                <option value="odd">仅奇数页</option>
+                <option value="even">仅偶数页</option>
+              </select>
+            </div>
+            <div class="sub-col color-row">
+              <label class="inline-check">
+                <input type="checkbox" id="chkReversePages" />
+                逆序打印
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <!-- 打印方式 -->
+        <section class="setting-group">
+          <h2 class="group-title">打印方式</h2>
+          <div class="segmented" id="printLayoutSeg">
+            <button type="button" data-value="single" class="active">页面大小</button>
+            <button type="button" data-value="nup">一张多页</button>
+          </div>
+
+          <div id="singleLayoutOpts" class="mt-8">
+            <div class="radio-row">
+              <label class="inline-radio"><input type="radio" name="scaleMode" value="fit" checked /> 适合打印边距</label>
+              <label class="inline-radio"><input type="radio" name="scaleMode" value="shrink" /> 缩小过大页面</label>
+              <label class="inline-radio"><input type="radio" name="scaleMode" value="fill" /> 尽量铺满</label>
+            </div>
+            <div class="form-row-inline mt-6">
+              <label class="inline-radio"><input type="radio" name="scaleMode" value="custom" /> 自定义比例</label>
+              <input type="number" id="inpCustomScale" class="ctrl ctrl-xs" min="25" max="200" value="100" disabled />
+              <span class="unit">%</span>
+            </div>
+          </div>
+
+          <div id="nupLayoutOpts" class="mt-8" hidden>
+            <div class="form-row">
+              <label class="form-label">每张纸页数</label>
+              <select id="selNupCount" class="ctrl">
+                <option value="2">2 页/张（省纸推荐）</option>
+                <option value="4">4 页/张</option>
+                <option value="6">6 页/张</option>
+                <option value="9">9 页/张</option>
+              </select>
+            </div>
+            <div class="form-row-inline">
+              <label class="inline-check">
+                <input type="checkbox" id="chkNupBorder" checked />
+                绘制每格分隔细线
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <!-- 页面设置 -->
+        <section class="setting-group">
+          <h2 class="group-title">页面设置</h2>
+          <div class="form-row two-col">
+            <div class="sub-col">
+              <label class="form-label" for="selPaperSize">纸张大小</label>
+              <select id="selPaperSize" class="ctrl">
+                <option value="A4" selected>A4 (210×297mm)</option>
+                <option value="A3">A3 (297×420mm)</option>
+                <option value="B5">B5 (176×250mm)</option>
+                <option value="Letter">Letter (216×279mm)</option>
+              </select>
+            </div>
+            <div class="sub-col">
+              <label class="form-label" for="selMargin">页边距</label>
+              <select id="selMargin" class="ctrl">
+                <option value="0">无边距 (0mm)</option>
+                <option value="5" selected>窄 (5mm)</option>
+                <option value="10">适中 (10mm)</option>
+                <option value="15">宽 (15mm)</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row mt-8">
+            <span class="form-label">纸张方向</span>
+            <div class="radio-row">
+              <label class="inline-radio"><input type="radio" name="paperOrient" value="auto" checked /> 自动横/纵</label>
+              <label class="inline-radio"><input type="radio" name="paperOrient" value="portrait" /> 纵向</label>
+              <label class="inline-radio"><input type="radio" name="paperOrient" value="landscape" /> 横向</label>
+            </div>
+          </div>
+        </section>
+
+        <!-- 内容设置 -->
+        <section class="setting-group">
+          <h2 class="group-title">内容设置</h2>
+          <div class="check-grid">
+            <label class="inline-check"><input type="checkbox" id="chkAutoCenter" checked /> 自动居中</label>
+            <label class="inline-check"><input type="checkbox" id="chkAutoRotate" checked /> 自动旋转</label>
+            <label class="inline-check"><input type="checkbox" id="chkShowHeader" /> 打印页眉(文件名)</label>
+            <label class="inline-check"><input type="checkbox" id="chkShowPageNum" /> 打印页码</label>
+            <label class="inline-check"><input type="checkbox" id="chkShowCutLine" /> 打印裁剪提示线</label>
+          </div>
+          <div class="form-row mt-6" id="watermarkRow">
+            <label class="form-label" for="inpWatermark">水印文字</label>
+            <input type="text" id="inpWatermark" class="ctrl" placeholder="留空不添加水印，如：班级存档" />
+          </div>
+        </section>
+      </aside>
+
+      <!-- 右侧预览面板（参照图1） -->
+      <section class="preview-panel">
+        <div class="preview-head">
+          <div class="preview-head-left">
+            <h2 class="group-title">预览</h2>
+            <span class="preview-meta" id="previewMeta">第 0 页 / 共 0 页</span>
+          </div>
+          <div class="preview-head-right">
+            <div class="segmented segmented-sm" id="previewViewSeg">
+              <button type="button" data-value="single" class="active">单页预览</button>
+              <button type="button" data-value="grid">总览网格</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="preview-stage" id="previewStage">
+          <!-- 空态提示 / 拖拽区 -->
+          <div class="drop-overlay-empty" id="previewEmpty">
+            <div class="empty-icon">
+              <svg viewBox="0 0 64 64" width="56" height="56" fill="none" stroke="#93b7f5" stroke-width="2.2">
+                <rect x="8" y="10" width="48" height="44" rx="5" fill="#f0f6ff"/>
+                <path d="M16 42l11-12 9 10 6-6 6 8" stroke="#4f8ef7"/>
+                <circle cx="24" cy="24" r="4" fill="#93b7f5" stroke="none"/>
+                <path d="M6 32h52" stroke="#1677ff" stroke-width="2" stroke-dasharray="4 3"/>
+              </svg>
+            </div>
+            <h3>拖入学生试卷、作业照片开始批量打印</h3>
+            <p>勾选左侧「启用分割打印」后，将自动识别空白中缝，把双版照片拆分为独立页面并生成打印预览</p>
+            <div class="empty-btns">
+              <button type="button" class="btn btn-primary" id="btnEmptyAdd">选择照片</button>
+              <button type="button" class="btn btn-soft" id="btnEmptyDemo">载入示例试卷体验分割</button>
+            </div>
+          </div>
+
+          <!-- 单页纸张预览 -->
+          <div class="single-preview-wrap" id="singlePreviewWrap" hidden>
+            <div class="paper-sheet" id="mainPaperSheet">
+              <canvas id="mainPreviewCanvas"></canvas>
+            </div>
+            <div class="preview-caption" id="previewCaption"></div>
+          </div>
+
+          <!-- 网格总览预览 -->
+          <div class="grid-preview-wrap" id="gridPreviewWrap" hidden></div>
+
+          <!-- 右侧悬浮编辑工具条（参照图1右侧「编辑」栏） -->
+          <nav class="floating-edit-bar" aria-label="快捷编辑">
+            <button type="button" class="fab-item" id="fabWatermark" title="设置水印">水印</button>
+            <button type="button" class="fab-item" id="fabPageNum" title="切换打印页码">页码</button>
+            <button type="button" class="fab-item" id="fabHeader" title="切换页眉文件名">页眉</button>
+            <button type="button" class="fab-item" id="fabRotate" title="将当前照片顺时针旋转90°">旋转</button>
+            <button type="button" class="fab-item fab-primary" id="fabSplit" title="打开分割打印对话框（图2功能）">分割</button>
+            <div class="fab-label">编辑</div>
+          </nav>
+        </div>
+
+        <!-- 预览分页栏（参照图1底部 |< < 1 / 2 > >|） -->
+        <div class="pager-bar">
+          <button type="button" class="pager-btn" id="pgFirst" title="第一页">|&lt;</button>
+          <button type="button" class="pager-btn" id="pgPrev" title="上一页">&lt;</button>
+          <input type="number" class="pager-input" id="pgInput" min="1" value="1" />
+          <span class="pager-slash">/</span>
+          <span class="pager-total" id="pgTotal">0</span>
+          <button type="button" class="pager-btn" id="pgNext" title="下一页">&gt;</button>
+          <button type="button" class="pager-btn" id="pgLast" title="最后一页">&gt;|</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- 底部操作栏（参照图1） -->
+    <footer class="bottom-bar">
+      <div class="bottom-left">
+        <button type="button" class="btn btn-soft" id="btnBatchPreview">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          批量打印预览
+        </button>
+        <button type="button" class="btn btn-soft" id="btnExportPdf">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          导出 PDF
+        </button>
+        <span class="footer-stat" id="footerStat">准备就绪</span>
+      </div>
+      <div class="bottom-right">
+        <button type="button" class="btn btn-primary btn-lg" id="btnPrint">打印</button>
+        <button type="button" class="btn btn-soft btn-lg" id="btnReset">重置设置</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- =========================================================
+       图2 复刻弹窗：「分割打印」交互式分割编辑器
+       ========================================================= -->
+  <div class="modal-backdrop" id="splitModal" hidden>
+    <div class="modal-dialog split-modal" role="dialog" aria-modal="true" aria-labelledby="splitModalTitle">
+      <div class="modal-header">
+        <h2 id="splitModalTitle">分割打印</h2>
+        <button type="button" class="modal-close" id="splitModalClose" aria-label="关闭">&times;</button>
+      </div>
+
+      <div class="split-modal-body">
+        <!-- 顶部：横向分割 / 纵向分割（1:1 参照图2） -->
+        <div class="split-toolbar">
+          <button type="button" class="split-mode-btn active" id="btnModalHoriz" data-mode="horizontal">
+            <span class="split-icon split-icon-h" aria-hidden="true"></span>
+            横向分割
+          </button>
+          <button type="button" class="split-mode-btn" id="btnModalVert" data-mode="vertical">
+            <span class="split-icon split-icon-v" aria-hidden="true"></span>
+            纵向分割
+          </button>
+          <button type="button" class="split-mode-btn" id="btnModalNone" data-mode="none">
+            <span class="split-icon split-icon-n" aria-hidden="true"></span>
+            不分割
+          </button>
+
+          <span class="toolbar-divider"></span>
+
+          <button type="button" class="btn btn-soft btn-sm" id="btnModalAutoDetect" title="根据图片空白中缝重新定位分割线">
+            智能识别中缝
+          </button>
+          <button type="button" class="btn btn-soft btn-sm" id="btnModalCenter" title="将分割线重置到正中间 50%">
+            居中 50%
+          </button>
+          <button type="button" class="btn btn-soft btn-sm" id="btnModalAddLine" title="增加一条分割线（如三等分/多题切割）">
+            + 加线
+          </button>
+          <button type="button" class="btn btn-soft btn-sm" id="btnModalRotate" title="旋转当前照片 90°">
+            旋转90°
+          </button>
+        </div>
+
+        <!-- 中间：带可拖动虚线与两端圆圈手柄的画布舞台（1:1 参照图2） -->
+        <div class="split-stage-outer">
+          <div class="split-stage-paper" id="splitStagePaper">
+            <canvas id="splitEditorCanvas"></canvas>
+            <div class="split-overlay" id="splitOverlay"></div>
+          </div>
+          <div class="split-hint-bar" id="splitHintBar">
+            拖动虚线或两端圆圈 ○ 即可自由调整分割位置；双击虚线可删除多余分割线；方向键可微调
+          </div>
+        </div>
+
+        <!-- 底部照片分页（参照图2 |< < 1/2 > >|） -->
+        <div class="pager-bar pager-bar-modal">
+          <button type="button" class="pager-btn" id="smFirst">|&lt;</button>
+          <button type="button" class="pager-btn" id="smPrev">&lt;</button>
+          <span class="pager-box" id="smPageBox">1/1</span>
+          <button type="button" class="pager-btn" id="smNext">&gt;</button>
+          <button type="button" class="pager-btn" id="smLast">&gt;|</button>
+          <span class="sm-filename" id="smFileName"></span>
+        </div>
+      </div>
+
+      <!-- 底部：页面范围 + 立即分割 + 取消（参照图2） -->
+      <div class="modal-footer split-modal-footer">
+        <div class="split-range-group">
+          <label for="selSplitApplyScope">页面范围：</label>
+          <select id="selSplitApplyScope" class="ctrl ctrl-sm">
+            <option value="current" selected>保留各页独立设置</option>
+            <option value="all">同步方向到所有照片</option>
+            <option value="custom">自定义</option>
+          </select>
+          <input type="text" id="inpSplitApplyRange" class="ctrl ctrl-sm range-input" value="1-1" disabled />
+          <span class="info-tip" title="选择「保留各页独立设置」会保存你在每页单独调整的分割方向与位置；选择「同步方向到所有照片」或「自定义」可批量应用当前分割设置。">i</span>
+          <label class="inline-check ml-8">
+            <input type="checkbox" id="chkApplyLineRatio" />
+            同时覆盖分割线比例
+          </label>
+        </div>
+        <div class="modal-footer-btns">
+          <button type="button" class="btn btn-primary btn-lg" id="btnApplySplit">立即分割</button>
+          <button type="button" class="btn btn-soft btn-lg" id="btnCancelSplit">取消</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       批量打印预览弹窗（完整多页打印前核对）
+       ========================================================= -->
+  <div class="modal-backdrop" id="batchPreviewModal" hidden>
+    <div class="modal-dialog batch-preview-modal" role="dialog" aria-modal="true" aria-labelledby="batchModalTitle">
+      <div class="modal-header">
+        <div>
+          <h2 id="batchModalTitle">批量打印预览</h2>
+          <span class="batch-sub" id="batchPreviewSummary">共 0 张输出纸张</span>
+        </div>
+        <div class="batch-head-controls">
+          <label class="zoom-label">
+            缩放
+            <input type="range" id="rngBatchZoom" min="140" max="380" value="230" />
+          </label>
+          <button type="button" class="modal-close" id="batchModalClose" aria-label="关闭">&times;</button>
+        </div>
+      </div>
+      <div class="batch-preview-body" id="batchPreviewGrid"></div>
+      <div class="modal-footer">
+        <div class="batch-footer-info" id="batchFooterInfo">提示：打印时请在系统对话框中将「页边距」设为无/默认，并确认纸张方向与当前预览一致。</div>
+        <div class="modal-footer-btns">
+          <button type="button" class="btn btn-soft btn-lg" id="btnBatchExportPdf">导出 PDF</button>
+          <button type="button" class="btn btn-primary btn-lg" id="btnBatchPrint">立即打印</button>
+          <button type="button" class="btn btn-soft btn-lg" id="btnBatchClose">返回编辑</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 隐藏的打印容器（window.print() 专用） -->
+  <div id="printMount" class="print-mount" aria-hidden="true"></div>
+
+  <!-- 轻量消息提示 / 加载遮罩 -->
+  <div class="toast-container" id="toastContainer"></div>
+  <div class="busy-overlay" id="busyOverlay" hidden>
+    <div class="busy-card">
+      <div class="spinner"></div>
+      <div id="busyText">正在处理照片...</div>
+    </div>
+  </div>
+
+  <script src="pdf-export.js"></script>
+  <script src="image-engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
