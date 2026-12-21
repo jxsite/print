@@ -2,7 +2,9 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#2a72f6" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>照片批量打印 · 分割打印助手</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -20,29 +22,46 @@
           </svg>
         </div>
         <div>
-          <h1>打印 — 试卷/作业照片与 PDF 批量打印</h1>
+          <h1 class="desktop-only">打印 — 试卷/作业照片与 PDF 批量打印</h1>
+          <h1 class="mobile-only">试卷分割打印</h1>
           <span class="titlebar-sub" id="statusSummary">未添加文件 · 支持拖拽上传 JPG / PNG / WebP / PDF</span>
         </div>
       </div>
       <div class="titlebar-actions">
         <button type="button" class="btn btn-soft" id="btnAddFiles">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
-          添加照片 / PDF
+          <span class="desktop-only">添加照片 / PDF</span>
+          <span class="mobile-only">添加</span>
         </button>
-        <button type="button" class="btn btn-soft" id="btnAddFolder">
+        <button type="button" class="btn btn-soft desktop-only" id="btnAddFolder">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
           导入文件夹
         </button>
         <button type="button" class="btn btn-ghost" id="btnLoadDemo" title="生成模拟的一年级数学测试卷与作业照片用于体验自动分割">
           示例试卷
         </button>
-        <button type="button" class="btn btn-ghost text-danger" id="btnClearAll" title="清空已导入的所有照片">
+        <button type="button" class="btn btn-ghost text-danger desktop-only" id="btnClearAll" title="清空已导入的所有照片">
           清空
         </button>
         <input type="file" id="fileInput" accept="image/*,.pdf,application/pdf" multiple hidden />
         <input type="file" id="folderInput" accept="image/*,.pdf,application/pdf" webkitdirectory multiple hidden />
       </div>
     </header>
+
+    <!-- 手机端专用顶部步骤切换栏（桌面端隐藏） -->
+    <nav class="mobile-tabs" id="mobileTabs" aria-label="手机端视图切换">
+      <button type="button" class="mobile-tab active" data-tab="queue">
+        <span>① 文件</span>
+        <em id="mobileTabQueueBadge">0</em>
+      </button>
+      <button type="button" class="mobile-tab" data-tab="preview">
+        <span>② 预览</span>
+        <em id="mobileTabPreviewBadge">0页</em>
+      </button>
+      <button type="button" class="mobile-tab" data-tab="settings">
+        <span>③ 分割与设置</span>
+      </button>
+    </nav>
 
     <!-- 已导入照片缩略图列表条 -->
     <section class="queue-strip" id="queueStrip">
@@ -366,7 +385,7 @@
       </div>
       <div class="bottom-right">
         <button type="button" class="btn btn-primary btn-lg" id="btnPrint">打印</button>
-        <button type="button" class="btn btn-soft btn-lg" id="btnReset">重置设置</button>
+        <button type="button" class="btn btn-soft btn-lg desktop-only" id="btnReset">重置设置</button>
       </div>
     </footer>
   </div>

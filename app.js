@@ -60,6 +60,7 @@
 
       // 预览视图
       previewView: "single", // 'single' | 'grid'
+      mobileTab: "queue", // 'queue' | 'preview' | 'settings'
     };
   }
 
@@ -208,7 +209,30 @@
     toastContainer: $("toastContainer"),
     busyOverlay: $("busyOverlay"),
     busyText: $("busyText"),
+
+    // 手机端专用
+    appShell: document.querySelector(".app-shell"),
+    mobileTabs: $("mobileTabs"),
+    mobileTabQueueBadge: $("mobileTabQueueBadge"),
+    mobileTabPreviewBadge: $("mobileTabPreviewBadge"),
   };
+
+  function isMobileViewport() {
+    return window.matchMedia && window.matchMedia("(max-width: 768px)").matches;
+  }
+
+  function setMobileTab(tab, skipRender = false) {
+    state.settings.mobileTab = tab;
+    if (dom.appShell) dom.appShell.dataset.mobileTab = tab;
+    if (dom.mobileTabs) {
+      dom.mobileTabs.querySelectorAll(".mobile-tab").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.tab === tab);
+      });
+    }
+    if (!skipRender && tab === "preview") {
+      requestAnimationFrame(() => renderPreviewPanel());
+    }
+  }
 
   // ==================== 工具函数 ====================
   function showToast(msg, type = "info", duration = 2600) {
@@ -510,6 +534,9 @@
     if (added > 0) {
       if (!state.selectedPhotoId && state.photos.length) {
         state.selectedPhotoId = state.photos[0].id;
+      }
+      if (isMobileViewport()) {
+        setMobileTab("preview", true);
       }
       refreshAll();
       showToast(exactToast ? autoLoadToastPrefix : `${autoLoadToastPrefix} ${added} 张照片`, "success");
@@ -980,6 +1007,9 @@
 
   function renderQueueList() {
     dom.queueCount.textContent = String(state.photos.length);
+    if (dom.mobileTabQueueBadge) {
+      dom.mobileTabQueueBadge.textContent = String(state.photos.length);
+    }
     dom.queueList.innerHTML = "";
 
     if (state.photos.length === 0) {
@@ -1134,6 +1164,7 @@
         // 跳转到包含该照片的第一张打印纸
         const targetSheetIdx = state.sheets.findIndex((sh) => sh.slices.some((sl) => sl.photo.id === photo.id));
         if (targetSheetIdx >= 0) state.currentSheetIndex = targetSheetIdx;
+        if (isMobileViewport()) setMobileTab("preview", true);
         refreshAll();
       });
 
@@ -1144,6 +1175,10 @@
   function renderPreviewPanel() {
     const sheets = state.sheets;
     const total = sheets.length;
+
+    if (dom.mobileTabPreviewBadge) {
+      dom.mobileTabPreviewBadge.textContent = `${total}页`;
+    }
 
     dom.pgTotal.textContent = String(total);
     dom.pgInput.value = total > 0 ? String(state.currentSheetIndex + 1) : "0";
@@ -1170,10 +1205,11 @@
       dom.singlePreviewWrap.hidden = false;
       dom.gridPreviewWrap.hidden = true;
 
-      // 让纸张按舞台实际可用尺寸等比缩放（预留右侧悬浮工具条宽度）
+      // 让纸张按舞台实际可用尺寸等比缩放（桌面端预留右侧悬浮工具条宽度，手机端全宽）
       const stageRect = dom.previewStage.getBoundingClientRect();
-      const maxW = Math.max(200, stageRect.width - 132);
-      const maxH = Math.max(220, stageRect.height - 76);
+      const mobile = isMobileViewport();
+      const maxW = Math.max(180, stageRect.width - (mobile ? 28 : 132));
+      const maxH = Math.max(200, stageRect.height - (mobile ? 92 : 76));
       const ratio = current.widthMm / current.heightMm;
 
       let dispW, dispH;
@@ -1572,6 +1608,7 @@
     }
 
     closeSplitModal();
+    if (isMobileViewport()) setMobileTab("preview", true);
     refreshAll();
     showToast(`分割已应用！当前共生成 ${state.sheets.length} 张打印纸预览`, "success");
   }
@@ -2219,9 +2256,17 @@
         renderPreviewPanel();
       }
     });
+
+    // 手机端三步 Tab 切换
+    if (dom.mobileTabs) {
+      dom.mobileTabs.querySelectorAll(".mobile-tab").forEach((btn) => {
+        btn.addEventListener("click", () => setMobileTab(btn.dataset.tab));
+      });
+    }
   }
 
   // ==================== 启动 ====================
   bindEvents();
+  setMobileTab("queue", true);
   refreshAll();
 })();
