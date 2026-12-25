@@ -226,13 +226,184 @@
   }
 
   /**
-   * 综合分析图像：自动判断应「横向分割」还是「纵向分割」及精确切割比例
-   * @param {HTMLImageElement} img
-   * @param {number} rotationDeg
-   * @param {'auto'|'horizontal'|'vertical'} preferredMode
+   * 检测某条轴向上所有「空白走廊」的统计特征
+   * 用于区分「真正的跨页中缝」与「普通均匀行距」
+   */
+  function measureGutterStats(gray, w, h, axis) {
+    const isH = axis === "horizontal";
+    const mainLen = isH ? h : w;
+    const crossLen = isH ? w : h;
+
+    const crossStart = Math.floor(crossLen * 0.05);
+    const crossEnd = Math.ceil(crossLen * 0.95);
+    const effCross = Math.max(1, crossEnd - crossStart);
+
+    // 估计全图内框亮度，自动适应偏灰手机照片
+    let lumSum = 0;
+    let lumCnt = 0;
+    const step = Math.max(1, Math.floor((w * h) / 20000));
+    for (let y = Math.floor(h * 0.05); y < Math.ceil(h * 0.95); y += step) {
+      for (let x = Math.floor(w * 0.05); x < Math.ceil(w * 0.95); x += 1) {
+        lumSum += gray[y * w + x];
+        lumCnt++;
+      }
+    }
+    const meanLum = lumCnt ? lumSum / lumCnt : 240;
+    const thresh = Math.min(210, meanLum - 20);
+
+    // 计算每行/每列的墨迹占比 + 局部高频文字梯度（抵抗折痕/书脊阴影）
+    const inkProf = new Float32Array(mainLen);
+    const gradProf = new Float32Array(mainLen);
+
+    for (let m = 0; m < mainLen; m++) {
+      let dark = 0;
+      let gradSum = 0;
+      let prev = 255;
+
+      // 用局部行/列均值做基准，抵御平滑书脊阴影
+      let lineLum = 0;
+      for (let c = crossStart; c < crossEnd; c++) {
+        lineLum += isH ? gray[m * w + c] : gray[c * w + m];
+      }
+      const lineThresh = Math.min(thresh, lineLum / effCross - 16);
+
+      for (let c = crossStart; c < crossEnd; c++) {
+        const val = isH ? gray[m * w + c] : gray[c * w + m];
+        if (val < lineThresh) dark++;
+        if (c > crossStart) {
+          const diff = Math.abs(val - prev);
+          if (diff > 18) gradSum += diff;
+        }
+        prev = val;
+      }
+      inkProf[m] = dark / effCross;
+      gradProf[m] = gradSum / (effCross * 52);
+    }
+
+    // 「近似空白」行/列：允许存在极细折痕/淡虚线，但绝不包含正常文字行
+    const scanStart = Math.floor(mainLen * 0.08);
+    const scanEnd = Math.ceil(mainLen * 0.92);
+    const runs = [];
+    let runStart = null;
+    for (let m = scanStart; m < scanEnd; m++) {
+      const isBlank = inkProf[m] < 0.02 && gradProf[m] < 0.045;
+      if (isBlank && runStart === null) {
+        runStart = m;
+      } else if (!isBlank && runStart !== null) {
+        runs.push({ start: runStart, end: m, len: m - runStart });
+        runStart = null;
+      }
+    }
+    if (runStart !== null) {
+      runs.push({ start: runStart, end: scanEnd, len: scanEnd - runStart });
+    }
+
+    // 统计全部非极小间隙的中位数（代表本页「普通行距 / 普通字列距」）
+    const significant = runs.map((r) => r.len).filter((l) => l >= 2).sort((a, b) => a - b);
+    const medianGap = significant.length
+      ? significant[Math.floor(significant.length / 2)]
+      : 0;
+    const medianGapPct = medianGap / mainLen;
+
+    // 找出中心在 [34%, 66%] 内最宽的空白走廊
+    const centerRuns = runs.filter((r) => {
+      const c = (r.start + r.end) / 2 / mainLen;
+      return c >= 0.34 && c <= 0.66;
+    });
+
+    let bestGapPct = 0;
+    let bestGapCenter = 0.5;
+    let gapVsMedian = 0;
+
+    if (centerRuns.length) {
+      const best = centerRuns.reduce((a, b) => (b.len > a.len ? b : a));
+      bestGapPct = best.len / mainLen;
+      bestGapCenter = (best.start + best.end) / 2 / mainLen;
+      gapVsMedian = medianGap > 0 ? best.len / medianGap : bestGapPct > 0.02 ? 99 : 0;
+    }
+
+    // 计算第二大空白走廊，判断是否「一枝独秀的跨页中缝」
+    const sortedLens = runs.map((r) => r.len).sort((a, b) => b - a);
+    const secondGapPct = sortedLens.length >= 2 ? sortedLens[1] / mainLen : 0;
+    const standoutRatio = secondGapPct > 0.002 ? bestGapPct / secondGapPct : (bestGapPct > 0.02 ? 99 : 0);
+
+    // 判断分割点两侧是否都有实质内容（防止把半张空白的单页误切）
+    const splitIdx = Math.max(1, Math.min(mainLen - 1, Math.round(bestGapCenter * mainLen)));
+    let inkA = 0;
+    let inkB = 0;
+    for (let m = scanStart; m < splitIdx; m++) inkA += inkProf[m];
+    for (let m = splitIdx; m < scanEnd; m++) inkB += inkProf[m];
+    const balance = (inkA + inkB) > 0 ? Math.min(inkA, inkB) / (inkA + inkB) : 0;
+
+    return {
+      medianGapPct,
+      bestGapPct,
+      bestGapCenter,
+      gapVsMedian,
+      standoutRatio,
+      balance,
+    };
+  }
+
+  /**
+   * 计算图片内框的文字行排向比：colVar / rowVar
+   * - 正常横排文字（行间白缝水平）：rowVar 大、colVar 小 → ratio 明显 < 1（如 0.14）
+   * - 侧躺90°文字（行间白缝垂直）：colVar 大、rowVar 小 → ratio 明显 > 1（如 2.28）
+   */
+  function measureTextOrientationRatio(gray, w, h) {
+    const mx = Math.floor(w * 0.05);
+    const my = Math.floor(h * 0.05);
+    const cw = Math.max(12, w - mx * 2);
+    const ch = Math.max(12, h - my * 2);
+
+    let lumSum = 0;
+    for (let y = my; y < my + ch; y++) {
+      const off = y * w;
+      for (let x = mx; x < mx + cw; x++) lumSum += gray[off + x];
+    }
+    const thresh = Math.min(210, lumSum / (cw * ch) - 18);
+
+    const rowDark = new Float32Array(ch);
+    const colDark = new Float32Array(cw);
+    for (let y = 0; y < ch; y++) {
+      const off = (y + my) * w;
+      for (let x = 0; x < cw; x++) {
+        if (gray[off + x + mx] < thresh) {
+          rowDark[y]++;
+          colDark[x]++;
+        }
+      }
+    }
+
+    function variance(arr, denom) {
+      let mean = 0;
+      for (let i = 0; i < arr.length; i++) mean += arr[i] / denom;
+      mean /= arr.length;
+      let v = 0;
+      for (let i = 0; i < arr.length; i++) {
+        const d = arr[i] / denom - mean;
+        v += d * d;
+      }
+      return v / arr.length;
+    }
+
+    const rowVar = variance(rowDark, cw);
+    const colVar = variance(colDark, ch);
+    return {
+      rowVar,
+      colVar,
+      colOverRow: colVar / Math.max(rowVar, 1e-6),
+    };
+  }
+
+  /**
+   * 综合分析图像：
+   * - preferredMode='auto' 时，会智能判断是否「真的需要分割」：
+   *   若判断为普通单页试卷（例如竖版正排文字且无跨页大中缝），返回 mode: 'none'（无需分割）！
+   * - preferredMode='horizontal' | 'vertical' 时，强制按指定方向定位最佳空白中缝。
    */
   function analyzeAutoSplit(img, rotationDeg = 0, preferredMode = "auto") {
-    const work = getRotatedCanvas(img, rotationDeg, 460);
+    const work = getRotatedCanvas(img, rotationDeg, 520);
     const w = work.width;
     const h = work.height;
     const ctx = work.getContext("2d", { willReadFrequently: true });
@@ -245,31 +416,102 @@
 
     const hRes = findBestSplitAlongAxis(gray, w, h, "horizontal");
     const vRes = findBestSplitAlongAxis(gray, w, h, "vertical");
+    const hStats = measureGutterStats(gray, w, h, "horizontal");
+    const vStats = measureGutterStats(gray, w, h, "vertical");
+    const orient = measureTextOrientationRatio(gray, w, h);
 
     if (preferredMode === "horizontal") {
-      return { mode: "horizontal", ratio: hRes.ratio, confidence: hRes.confidence, hRes, vRes };
+      const ratio = hStats.bestGapPct >= 0.02 ? Number(hStats.bestGapCenter.toFixed(4)) : hRes.ratio;
+      return { mode: "horizontal", shouldSplit: true, ratio, confidence: hRes.confidence, hRes, vRes, hStats, vStats, orient };
     }
     if (preferredMode === "vertical") {
-      return { mode: "vertical", ratio: vRes.ratio, confidence: vRes.confidence, hRes, vRes };
+      const ratio = vStats.bestGapPct >= 0.02 ? Number(vStats.bestGapCenter.toFixed(4)) : vRes.ratio;
+      return { mode: "vertical", shouldSplit: true, ratio, confidence: vRes.confidence, hRes, vRes, hStats, vStats, orient };
     }
 
-    // auto 模式：结合宽高比与空白中缝清晰度判断
     const aspect = w / h;
-    let hScore = hRes.confidence;
-    let vScore = vRes.confidence;
+    let decidedMode = "none";
+    let decidedRatio = 0.5;
+    let reason = "单页排版，无需分割";
 
-    if (aspect < 0.88) {
-      // 竖版照片（如图1、图2的一年级数学卷），优先横向切割为上下两部分
-      hScore += 0.24;
-    } else if (aspect > 1.14) {
-      // 横版宽照片（摊开的试卷/作业本左右双页），优先纵向切割为左右两部分
-      vScore += 0.24;
+    if (aspect < 0.92) {
+      // 竖版纸张（A4 纵向等）
+      const isSidewaysTwoUp =
+        orient.colOverRow >= 1.28 &&
+        hStats.balance >= 0.18 &&
+        (hStats.bestGapPct >= 0.018 || hRes.valley < 0.08);
+
+      const hasHugeHorizontalGutter =
+        hStats.balance >= 0.2 &&
+        hStats.bestGapPct >= 0.048 &&
+        (hStats.gapVsMedian >= 2.0 || hStats.standoutRatio >= 1.9);
+
+      if (isSidewaysTwoUp) {
+        decidedMode = "horizontal";
+        decidedRatio = hStats.bestGapPct >= 0.02 ? Number(hStats.bestGapCenter.toFixed(4)) : hRes.ratio;
+        reason = "检测到竖纸侧躺双版试卷，自动横向分割";
+      } else if (hasHugeHorizontalGutter) {
+        decidedMode = "horizontal";
+        decidedRatio = Number(hStats.bestGapCenter.toFixed(4));
+        reason = "检测到明显上下分栏大空白中缝，自动横向分割";
+      } else {
+        decidedMode = "none";
+        decidedRatio = 0.5;
+        reason = "正排单页试卷，智能跳过分割";
+      }
+    } else if (aspect > 1.12) {
+      // 横版宽纸张（摊开的试卷/作业本左右双页）
+      const hasVerticalGutter =
+        vStats.balance >= 0.2 &&
+        (vStats.bestGapPct >= 0.022 || (vRes.valley < 0.075 && vRes.confidence >= 0.35));
+
+      const isSidewaysVerticalTwoUp =
+        orient.colOverRow < 0.78 && vStats.balance >= 0.22 && vStats.bestGapPct >= 0.016;
+
+      // 特例：横版纸上如果文字却是横排两页上下叠？极少，但检测一下巨型水平中缝
+      if (hasVerticalGutter || isSidewaysVerticalTwoUp) {
+        decidedMode = "vertical";
+        decidedRatio = vStats.bestGapPct >= 0.02 ? Number(vStats.bestGapCenter.toFixed(4)) : vRes.ratio;
+        reason = "检测到横版左右双页，自动纵向分割";
+      } else if (hStats.bestGapPct >= 0.055 && hStats.balance >= 0.22 && hStats.standoutRatio >= 2.0) {
+        decidedMode = "horizontal";
+        decidedRatio = Number(hStats.bestGapCenter.toFixed(4));
+        reason = "检测到明显上下分栏大空白中缝，自动横向分割";
+      } else {
+        decidedMode = "none";
+        decidedRatio = 0.5;
+        reason = "横版单页内容，智能跳过分割";
+      }
+    } else {
+      // 接近正方形的照片：仅在存在显著突出空白中缝时才分割
+      const hStrong = hStats.balance >= 0.22 && hStats.bestGapPct >= 0.045 && hStats.standoutRatio >= 1.8;
+      const vStrong = vStats.balance >= 0.22 && vStats.bestGapPct >= 0.045 && vStats.standoutRatio >= 1.8;
+      if (hStrong && (!vStrong || hStats.bestGapPct >= vStats.bestGapPct)) {
+        decidedMode = "horizontal";
+        decidedRatio = Number(hStats.bestGapCenter.toFixed(4));
+        reason = "检测到明显横向中缝，自动横向分割";
+      } else if (vStrong) {
+        decidedMode = "vertical";
+        decidedRatio = Number(vStats.bestGapCenter.toFixed(4));
+        reason = "检测到明显纵向中缝，自动纵向分割";
+      } else {
+        decidedMode = "none";
+        reason = "未检测到明显跨页中缝，智能跳过分割";
+      }
     }
 
-    if (hScore >= vScore) {
-      return { mode: "horizontal", ratio: hRes.ratio, confidence: hRes.confidence, hRes, vRes };
-    }
-    return { mode: "vertical", ratio: vRes.ratio, confidence: vRes.confidence, hRes, vRes };
+    return {
+      mode: decidedMode,
+      shouldSplit: decidedMode !== "none",
+      ratio: decidedRatio,
+      reason,
+      confidence: decidedMode === "horizontal" ? hRes.confidence : decidedMode === "vertical" ? vRes.confidence : 0,
+      hRes,
+      vRes,
+      hStats,
+      vStats,
+      orient,
+    };
   }
 
   /**

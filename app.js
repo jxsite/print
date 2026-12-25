@@ -447,12 +447,16 @@
 
       const auto = ensureAutoAnalysis(photo, true);
       if (s.splitMode === "auto") {
-        photo.splitMode = auto.mode;
+        photo.splitMode = auto.mode; // 可能是 'horizontal' | 'vertical' | 'none'
+        photo.autoSkipped = auto.mode === "none";
       } else {
         photo.splitMode = s.splitMode;
+        photo.autoSkipped = false;
       }
 
-      if (s.splitStrategy === "center") {
+      if (photo.splitMode === "none") {
+        photo.splitLines = [];
+      } else if (s.splitStrategy === "center") {
         photo.splitLines = [0.5];
       } else {
         photo.splitLines = [auto.ratio];
@@ -470,7 +474,8 @@
     if (!photo.splitMode) {
       const auto = ensureAutoAnalysis(photo, false);
       photo.splitMode = state.settings.splitMode === "auto" ? auto.mode : state.settings.splitMode;
-      photo.splitLines = [state.settings.splitStrategy === "center" ? 0.5 : auto.ratio];
+      photo.autoSkipped = state.settings.splitMode === "auto" && auto.mode === "none";
+      photo.splitLines = photo.splitMode === "none" ? [] : [state.settings.splitStrategy === "center" ? 0.5 : auto.ratio];
     }
     if (photo.splitMode === "none") {
       return { mode: "none", lines: [] };
@@ -520,7 +525,8 @@
         photo.autoResultRot = 0;
         photo.autoResultPref = pref;
         photo.splitMode = pref === "auto" ? auto.mode : pref;
-        photo.splitLines = [state.settings.splitStrategy === "center" ? 0.5 : auto.ratio];
+        photo.autoSkipped = pref === "auto" && auto.mode === "none";
+        photo.splitLines = photo.splitMode === "none" ? [] : [state.settings.splitStrategy === "center" ? 0.5 : auto.ratio];
 
         state.photos.push(photo);
         added++;
@@ -948,7 +954,12 @@
 
     // 高亮状态胶囊
     if (s.enableSplit && state.photos.length > 0) {
-      dom.splitStatPill.textContent = `已启用 · ${state.totalSlicesBeforeFilter} 页`;
+      const activePhotos = state.photos.filter((p) => p.selected);
+      const skippedCount = activePhotos.filter((p) => getEffectiveSplit(p).mode === "none").length;
+      const splitCount = activePhotos.length - skippedCount;
+      dom.splitStatPill.textContent = skippedCount > 0
+        ? `已分${splitCount} · 免分${skippedCount}`
+        : `已启用 · ${state.totalSlicesBeforeFilter} 页`;
       dom.splitStatPill.classList.add("on");
     } else if (s.enableSplit) {
       dom.splitStatPill.textContent = "已启用";
@@ -1076,6 +1087,10 @@
         bSplit.className = "badge badge-split";
         const dirText = eff.mode === "horizontal" ? "横分" : "纵分";
         bSplit.textContent = `${dirText} ${eff.lines.length + 1}页`;
+      } else if (state.settings.enableSplit && photo.autoSkipped) {
+        bSplit.className = "badge badge-auto-skip";
+        bSplit.textContent = "智能免分";
+        bSplit.title = photo.autoResult?.reason || "检测到为单页排版，无需分割；点击「分割」仍可手动强制分割";
       } else {
         bSplit.className = "badge badge-off";
         bSplit.textContent = "整页";
@@ -1291,7 +1306,8 @@
     const auto = ensureAutoAnalysis(photo, true);
     if (!photo.manualSplit && state.settings.enableSplit) {
       photo.splitMode = state.settings.splitMode === "auto" ? auto.mode : state.settings.splitMode;
-      photo.splitLines = [state.settings.splitStrategy === "center" ? 0.5 : auto.ratio];
+      photo.autoSkipped = state.settings.splitMode === "auto" && auto.mode === "none";
+      photo.splitLines = photo.splitMode === "none" ? [] : [state.settings.splitStrategy === "center" ? 0.5 : auto.ratio];
     }
     refreshAll();
   }
@@ -1403,7 +1419,8 @@
     overlay.innerHTML = "";
 
     if (draft.splitMode === "none") {
-      dom.splitHintBar.textContent = "当前照片设置为「不分割」，将按整页打印";
+      const reason = draft.autoResult?.reason ? `（${draft.autoResult.reason}）` : "";
+      dom.splitHintBar.textContent = `当前照片设置为「不分割」${reason}，将按整页打印；如需强制分割请点击上方「横向分割」或「纵向分割」`;
       return;
     }
 
@@ -1597,6 +1614,7 @@
       } else {
         p.splitMode = d.splitMode;
         p.splitLines = d.splitMode === "none" ? [] : [...d.lines];
+        p.autoSkipped = false;
         p.manualSplit = d.manual || p.id === activePhoto.id;
       }
     });
@@ -1860,13 +1878,19 @@
       showToast(`已重新自动识别中缝，当前共 ${state.sheets.length} 页`, "success");
     });
 
-    // ★ 核心：勾选「启用分割打印」立即自动分割！
+    // ★ 核心：勾选「启用分割打印」立即智能自动分割（无需分割的单页自动跳过！）
     dom.chkEnableSplit.addEventListener("change", () => {
       state.settings.enableSplit = dom.chkEnableSplit.checked;
       if (state.settings.enableSplit && state.photos.length > 0) {
         runAutoSplitOnPhotos(false);
         refreshAll();
-        showToast(`已自动分割：${state.photos.filter((p) => p.selected).length} 张照片 → ${state.totalSlicesBeforeFilter} 页`, "success", 3000);
+        const active = state.photos.filter((p) => p.selected);
+        const skipped = active.filter((p) => getEffectiveSplit(p).mode === "none").length;
+        const splitCnt = active.length - skipped;
+        const msg = skipped > 0
+          ? `智能识别：${splitCnt} 张已自动分割，${skipped} 张无需分割保持整页 → 共 ${state.totalSlicesBeforeFilter} 页`
+          : `已自动分割：${active.length} 张 → ${state.totalSlicesBeforeFilter} 页`;
+        showToast(msg, "success", 3400);
       } else {
         refreshAll();
       }

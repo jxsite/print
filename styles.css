@@ -498,6 +498,12 @@ body.drag-active::after {
   font-weight: 700;
 }
 
+.badge-auto-skip {
+  background: #ecfdf5;
+  color: #047857;
+  font-weight: 600;
+}
+
 .queue-actions {
   display: flex;
   align-items: center;
